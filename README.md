@@ -46,6 +46,8 @@ On a local disk with a warm cache these operations are cheap. On network storage
 | `artisan schedule:run`, nothing due | 4,961 ms | 252 ms | 2,753 ms | 49 ms |
 | Requests to the share for `schedule:run` | 4,571 | 27 | 3,735 | 5 |
 
+[bench](bench) compares a directory, a PHAR and a `.phxl` archive. It runs in Docker, so you can repeat the measurements.
+
 ## Install
 
 PHP 8.5 or newer, Linux, libzstd 1.4 or newer.
