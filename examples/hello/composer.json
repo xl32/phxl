@@ -1,0 +1,7 @@
+{
+    "name": "phxl/hello",
+    "type": "project",
+    "license": "MIT",
+    "require": { "php": ">=8.5" },
+    "autoload": { "psr-4": { "Hello\\": "src/" } }
+}

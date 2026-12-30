@@ -1,0 +1,14 @@
+services:
+  app:
+    build: { context: .., dockerfile: docker/Dockerfile, target: app }
+    env_file: ../.env
+
+  scheduler:
+    build: { context: .., dockerfile: docker/Dockerfile, target: app }
+    env_file: ../.env
+    command: php artisan schedule:work
+
+  web:
+    build: { context: .., dockerfile: docker/Dockerfile, target: web }
+    ports: ["8080:80"]
+    depends_on: [app]
