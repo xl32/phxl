@@ -178,7 +178,7 @@ The phar extension supports neither `realpath()` nor `glob()`, and frameworks de
 
 ## Format, version 0
 
-All numbers are little-endian.
+All numbers are little-endian on every machine, so an archive built on x86-64 also runs on s390x, and the other way round.
 
 | Offset | Size | Content |
 |---|---|---|

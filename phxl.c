@@ -19,10 +19,6 @@
 #include <fcntl.h>
 #include <zstd.h>
 
-#ifdef WORDS_BIGENDIAN
-# error "phxl supports little-endian machines only"
-#endif
-
 #define PHXL_VERSION "0.1.0"
 #define PHXL_EXT ".phxl"
 #define PHXL_SCHEME "phar://"
@@ -135,6 +131,34 @@ static bool phxl_pread(int fd, void *buf, size_t len, uint64_t offset)
 	return true;
 }
 
+/* Archives are little-endian on every machine. These two convert from the file and to it. */
+static void phxl_swap32(void *numbers, size_t count)
+{
+#ifdef WORDS_BIGENDIAN
+	for (uint32_t *n = numbers; count--; n++) {
+		*n = __builtin_bswap32(*n);
+	}
+#endif
+}
+
+static void phxl_swap_index(char *index, uint32_t blocks, uint32_t files)
+{
+#ifdef WORDS_BIGENDIAN
+	phxl_block *b = (phxl_block *) index;
+	for (; blocks--; b++) {
+		b->offset = __builtin_bswap64(b->offset);
+		phxl_swap32(&b->packed, 1);
+		phxl_swap32(&b->size, 1);
+	}
+	phxl_swap32(b, (size_t) files * (sizeof(phxl_file) / sizeof(uint32_t)));
+#endif
+}
+
+static void phxl_swap_header(phxl_header *h)
+{
+	phxl_swap32((char *) h + sizeof(h->magic), (sizeof(*h) - sizeof(h->magic)) / sizeof(uint32_t));
+}
+
 static bool phxl_unpack(void *dst, size_t size, const void *src, size_t packed)
 {
 	if (!PHXL_G(dctx) && !(PHXL_G(dctx) = ZSTD_createDCtx())) {
@@ -165,7 +189,8 @@ static void phxl_free_zv(zval *zv)
 	phxl_free(Z_PTR_P(zv));
 }
 
-/* The archive can come from anywhere: after this check, all numbers in the index can be trusted. */
+/* The archive can come from anywhere: after this check, all numbers in the index can be trusted.
+ * Call it once, it also converts them. */
 static const char *phxl_check_index(const phxl_archive *a)
 {
 	const phxl_header *h = &a->h;
@@ -174,6 +199,7 @@ static const char *phxl_check_index(const phxl_archive *a)
 	if (tables >= h->index_size || a->index[h->index_size - 1] != '\0' || h->web >= h->files || h->cli >= h->files) {
 		return "damaged index";
 	}
+	phxl_swap_index(a->index, h->blocks, h->files);
 	size_t names = h->index_size - tables;
 	uint64_t data = (uint64_t) a->sb.st_size - sizeof(*h) - h->index_packed;
 
@@ -211,7 +237,7 @@ static phxl_archive *phxl_load(const char *path, const char **error)
 		*error = "cannot open the file";
 	} else if (!phxl_pread(a->fd, &a->h, sizeof(a->h), 0) || memcmp(a->h.magic, "PHXL", 4) != 0) {
 		*error = "not a phxl archive";
-	} else if (a->h.version != 0) {
+	} else if (phxl_swap_header(&a->h), a->h.version != 0) {
 		*error = "unknown format version, a newer phxl extension is needed";
 	} else if (a->h.compression != 0) {
 		*error = "unknown compression, a newer phxl extension is needed";
@@ -1025,18 +1051,21 @@ static PHP_FUNCTION(phxl_build)
 		goto cleanup;
 	}
 	smart_str_append(&index, names.s);
+	phxl_swap_index(ZSTR_VAL(index.s), h.blocks, h.files);
 	h.index_size = ZSTR_LEN(index.s);
 	ZSTR_LEN(raw.s ? raw.s : (smart_str_alloc(&raw, 1, 0), raw.s)) = 0;
 	if (h.index_size > PHXL_MAX_INDEX || !phxl_pack(cctx, &raw, ZSTR_VAL(index.s), h.index_size)) {
 		goto cleanup;
 	}
 	h.index_packed = ZSTR_LEN(raw.s);
+	phxl_header out = h;
+	phxl_swap_header(&out);
 
 	/* a new file and a rename, so that running processes never see half an archive */
 	zend_string *tmp = zend_strpprintf(0, "%s.%d.tmp", ZSTR_VAL(path), (int) getpid());
 	php_stream *stream = php_stream_open_wrapper(ZSTR_VAL(tmp), "wb", REPORT_ERRORS, NULL);
 	if (stream) {
-		bool ok = php_stream_write(stream, (char *) &h, sizeof(h)) == sizeof(h)
+		bool ok = php_stream_write(stream, (char *) &out, sizeof(out)) == sizeof(out)
 			&& php_stream_write(stream, ZSTR_VAL(raw.s), h.index_packed) == (ssize_t) h.index_packed
 			&& php_stream_write(stream, ZSTR_VAL(data.s), ZSTR_LEN(data.s)) == (ssize_t) ZSTR_LEN(data.s);
 		ok = php_stream_close(stream) == 0 && ok;
